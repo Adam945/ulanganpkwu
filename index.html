@@ -2055,14 +2055,14 @@ Kunci: B</pre>
 
 <script>
 const STUDENT_API = `${SUPABASE_URL}/functions/v1/cbt-student`;
-let studentSessionToken=null, studentProfile=null, studentCurrentExam=null, studentAttempt=null, studentQuestions=[], studentExamAnswers={}, studentQuestionIndex=0, studentDeadline=0, studentTimerInterval=null, studentAutoSaveInterval=null, studentSubmitting=false, studentAutoSaving=false;
+let studentSessionToken=null, studentProfile=null, studentCurrentExam=null, studentAttempt=null, studentQuestions=[], studentExamAnswers={}, studentQuestionIndex=0, studentDeadline=0, studentTimerInterval=null, studentAutoSaveInterval=null, studentSubmitting=false, studentAutoSaving=false, studentSaveChain=Promise.resolve(), studentSaveRevision=0, studentSavedRevision=0, studentSaveError="";
 async function studentApi(action,payload={}){const r=await fetch(STUDENT_API,{method:'POST',headers:{'Content-Type':'application/json','apikey':SUPABASE_KEY},body:JSON.stringify({action,token:studentSessionToken,...payload})});let d={};try{d=await r.json()}catch(_){}if(!r.ok||!d.ok)throw new Error(d.error||`Permintaan gagal (HTTP ${r.status})`);return d}
 function studentShow(id){['student-login-card','student-exam-list-card','student-work-card','student-result-card'].forEach(x=>{const el=document.getElementById(x);const active=x===id;el.classList.toggle('hidden',!active);el.style.display=active?'block':'none';});}
 function studentMessage(id,msg,ok=false){const e=document.getElementById(id);e.textContent=msg;e.className='text-sm mt-3 '+(ok?'text-emerald-700':'text-red-700')}
 async function studentLogin(e){e.preventDefault();const b=e.submitter;if(b){b.disabled=true;b.textContent='Memeriksa...'}studentMessage('student-login-message','');try{const d=await studentApi('login',{nisn:document.getElementById('student-nisn').value.trim(),pin:document.getElementById('student-pin').value});studentSessionToken=d.token;studentProfile=d.siswa;document.getElementById('student-welcome').textContent=`${studentProfile.nama_lengkap} • ${studentProfile.kelas||'Kelas belum diatur'}`;document.getElementById('student-pin').value='';await studentLoadExams();studentShow('student-exam-list-card')}catch(err){studentMessage('student-login-message',err.message)}finally{if(b){b.disabled=false;b.textContent='Login'}}}
 async function studentLoadExams(){const box=document.getElementById('student-exam-list');box.innerHTML='<p>Memuat daftar ujian...</p>';try{const d=await studentApi('list_exams');box.innerHTML=d.exams.length?d.exams.map(x=>`<article class="border rounded-xl p-4"><p class="text-xs text-blue-700 font-bold">${studentEsc(x.kode||'')} • ${studentEsc(x.nama_mapel||'')}</p><h3 class="font-extrabold text-lg mt-1">${studentEsc(x.judul)}</h3><p class="text-sm text-slate-600 mt-1">${studentEsc(x.materi)} • ${x.durasi_menit} menit • ${x.jumlah_soal} soal</p><p class="text-xs mt-2 ${x.sudah_selesai?'text-emerald-700':'text-slate-500'}">${x.sudah_selesai?'Sudah dikerjakan':x.sedang_berlangsung?'Ada pengerjaan yang dapat dilanjutkan':'Belum dikerjakan'}</p><button ${x.sudah_selesai?'disabled':''} onclick="studentStartExam('${x.id}',${x.sedang_berlangsung?'true':'false'})" class="mt-3 w-full rounded-lg ${x.sudah_selesai?'bg-slate-200 text-slate-500':'bg-blue-700 text-white'} px-4 py-2 font-bold">${x.sudah_selesai?'Selesai':x.sedang_berlangsung?'Lanjutkan':'Mulai Ujian'}</button></article>`).join(''):'<p class="text-slate-600">Belum ada ujian yang tersedia untuk dikerjakan.</p>';document.getElementById('student-list-message').textContent='';}catch(err){box.innerHTML='';studentMessage('student-list-message',err.message)}}
 function studentEsc(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-async function studentStartExam(id,sedangBerlangsung=false){const existing=Boolean(sedangBerlangsung);let kode_ujian='';if(!confirm('Mulai atau lanjutkan ujian ini? Setelah mulai, waktu akan berjalan.'))return;if(!existing){kode_ujian=prompt('Masukkan KODE UJIAN 5 KARAKTER dari pengawas:');if(kode_ujian===null)return;kode_ujian=kode_ujian.trim().toUpperCase();if(!/^[A-HJ-NP-Z2-9]{5}$/.test(kode_ujian)){studentMessage('student-list-message','Kode ujian harus terdiri dari 5 karakter.');return;}}try{const d=await studentApi('start_exam',{ujian_id:id,kode_ujian});studentCurrentExam=d.ujian;studentAttempt=d.pengerjaan;studentQuestions=d.soal||[];studentExamAnswers=d.jawaban||{};studentQuestionIndex=0;studentDeadline=new Date(d.batas_waktu).getTime();if(!studentQuestions.length)throw new Error('Ujian belum memiliki soal aktif.');document.getElementById('student-work-title').textContent=studentCurrentExam.judul;document.getElementById('student-work-meta').textContent=`${studentCurrentExam.nama_mapel} • ${studentQuestions.length} soal`;studentShow('student-work-card');studentRenderQuestion();studentStartTimer()}catch(err){alert('Tidak dapat memulai ujian: '+err.message);await studentLoadExams()}}
+async function studentStartExam(id,sedangBerlangsung=false){const existing=Boolean(sedangBerlangsung);let kode_ujian='';if(!confirm('Mulai atau lanjutkan ujian ini? Setelah mulai, waktu akan berjalan.'))return;if(!existing){kode_ujian=prompt('Masukkan KODE UJIAN 5 KARAKTER dari pengawas:');if(kode_ujian===null)return;kode_ujian=kode_ujian.trim().toUpperCase();if(!/^[A-HJ-NP-Z2-9]{5}$/.test(kode_ujian)){studentMessage('student-list-message','Kode ujian harus terdiri dari 5 karakter.');return;}}try{const d=await studentApi('start_exam',{ujian_id:id,kode_ujian});studentCurrentExam=d.ujian;studentAttempt=d.pengerjaan;studentQuestions=d.soal||[];studentExamAnswers=d.jawaban||{};studentSaveRevision=0;studentSavedRevision=0;studentSaveError='';studentSaveChain=Promise.resolve();studentAutoSaving=false;studentQuestionIndex=0;studentDeadline=new Date(d.batas_waktu).getTime();if(!studentQuestions.length)throw new Error('Ujian belum memiliki soal aktif.');document.getElementById('student-work-title').textContent=studentCurrentExam.judul;document.getElementById('student-work-meta').textContent=`${studentCurrentExam.nama_mapel} • ${studentQuestions.length} soal`;studentShow('student-work-card');studentRenderQuestion();studentStartTimer()}catch(err){alert('Tidak dapat memulai ujian: '+err.message);await studentLoadExams()}}
 function studentRenderQuestion(){
  const q=studentQuestions[studentQuestionIndex]; if(!q)return;
  const chosen=studentExamAnswers[q.id]||'';
@@ -2083,15 +2083,71 @@ function studentRenderQuestion(){
  document.getElementById('student-prev-btn').classList.toggle('opacity-40',studentQuestionIndex===0);
  document.getElementById('student-next-btn').classList.toggle('opacity-40',studentQuestionIndex===studentQuestions.length-1);
 }
-function studentChoose(qid,key){studentExamAnswers[qid]=key;studentRenderQuestion()}
+function studentChoose(qid,key){studentExamAnswers[qid]=key;studentRenderQuestion();void studentAutoSave(true).catch(()=>{})}
 function studentJump(i){studentQuestionIndex=i;studentRenderQuestion()}
 function studentMove(n){studentQuestionIndex=Math.max(0,Math.min(studentQuestions.length-1,studentQuestionIndex+n));studentRenderQuestion()}
-async function studentAutoSave(){if(studentAutoSaving||!studentAttempt||!studentSessionToken)return;studentAutoSaving=true;try{await studentApi('save_answers',{pengerjaan_id:studentAttempt.id,jawaban:studentExamAnswers});studentMessage('student-work-message','Autosave: jawaban tersimpan otomatis.',true)}catch(err){studentMessage('student-work-message','Autosave belum berhasil: '+err.message)}finally{studentAutoSaving=false}}
-async function studentSaveCurrent(){await studentAutoSave()}
-function studentStartTimer(){clearInterval(studentTimerInterval);clearInterval(studentAutoSaveInterval);studentAutoSaveInterval=setInterval(()=>{if(studentAttempt&&!studentSubmitting)studentAutoSave()},15000);const tick=async()=>{const s=Math.max(0,Math.floor((studentDeadline-Date.now())/1000));document.getElementById('student-timer').textContent=String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0');if(s<=0){clearInterval(studentTimerInterval);await studentSubmit(true)}};tick();studentTimerInterval=setInterval(tick,1000)}
-async function studentSubmit(timeout=false){if(studentSubmitting)return;if(!timeout&&!confirm('Kumpulkan jawaban sekarang? Jawaban yang belum dipilih akan dihitung kosong.'))return;studentSubmitting=true;try{clearInterval(studentAutoSaveInterval);const d=await studentApi('submit_exam',{pengerjaan_id:studentAttempt.id,timeout,jawaban:studentExamAnswers});clearInterval(studentTimerInterval);clearInterval(studentAutoSaveInterval);studentShow('student-result-card');document.getElementById('student-result-message').textContent=timeout?'Waktu habis. Jawaban terakhir yang diterima server telah dinilai.':'Jawaban berhasil dikumpulkan.';document.getElementById('student-result-detail').textContent=`Nilai: ${d.nilai} • Benar: ${d.benar}/${d.total_soal} • ${d.status_tuntas?'TUNTAS':'BELUM TUNTAS'}`;studentSessionToken=d.token||studentSessionToken;}catch(err){studentMessage('student-work-message','Gagal mengumpulkan ujian: '+err.message+'. Periksa koneksi, lalu tekan Kumpulkan Ujian untuk mencoba lagi.')}finally{studentSubmitting=false}}
+async function studentAutoSave(force=false){
+ if(!studentAttempt||!studentSessionToken)return studentSaveChain;
+ studentSaveRevision++;
+ if(studentAutoSaving)return studentSaveChain;
+ studentAutoSaving=true;
+ studentSaveChain=studentSaveChain.catch(()=>{}).then(async()=>{
+  while(studentSavedRevision<studentSaveRevision){
+   const revision=studentSaveRevision;
+   const snapshot={...studentExamAnswers};
+   try{
+    const result=await studentApi('save_answers',{pengerjaan_id:studentAttempt.id,jawaban:snapshot});
+    studentSavedRevision=revision;studentSaveError='';
+    if(result.finalized){clearInterval(studentTimerInterval);clearInterval(studentAutoSaveInterval);await studentShowFinalResult(result,true);return;}
+   }catch(err){studentSaveError=err.message;studentMessage('student-work-message','Jawaban belum berhasil disimpan: '+err.message);throw err;}
+  }
+  if(!studentSaveError)studentMessage('student-work-message','Semua jawaban sudah tersimpan otomatis.',true);
+ }).finally(()=>{studentAutoSaving=false;});
+ return studentSaveChain;
+}
+async function studentSaveCurrent(){try{await studentAutoSave(true)}catch(_){} }
+async function studentShowFinalResult(d,timeout=true){
+ clearInterval(studentTimerInterval);clearInterval(studentAutoSaveInterval);clearTimeout(window.studentSubmitRetryTimer);
+ studentShow('student-result-card');
+ document.getElementById('student-result-message').textContent=timeout?'Waktu habis. Ujian telah difinalisasi oleh server.':'Jawaban berhasil dikumpulkan.';
+ document.getElementById('student-result-detail').textContent=`Nilai: ${d.nilai} • Benar: ${d.benar}/${d.total_soal} • ${d.status_tuntas?'TUNTAS':'BELUM TUNTAS'}`;
+}
+function studentStartTimer(){
+ clearInterval(studentTimerInterval);clearInterval(studentAutoSaveInterval);
+ studentAutoSaveInterval=setInterval(()=>{if(studentAttempt&&!studentSubmitting)void studentAutoSave(true).catch(()=>{})},10000);
+ const tick=async()=>{
+  const s=Math.max(0,Math.floor((studentDeadline-Date.now())/1000));
+  document.getElementById('student-timer').textContent=String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0');
+  if(s<=0){clearInterval(studentTimerInterval);clearInterval(studentAutoSaveInterval);await studentSubmit(true);}
+ };
+ tick();studentTimerInterval=setInterval(tick,1000);
+}
+async function studentSubmit(timeout=false){
+ if(studentSubmitting)return;
+ if(!timeout&&!confirm('Kumpulkan jawaban sekarang? Jawaban yang belum dipilih akan dihitung kosong.'))return;
+ studentSubmitting=true;clearInterval(studentAutoSaveInterval);
+ try{
+  // Untuk pengumpulan manual, pastikan antrean autosave selesai sebelum finalisasi.
+  if(!timeout){await studentAutoSave(true);}
+  else{await studentSaveChain.catch(()=>{});}
+  const d=await studentApi('submit_exam',{pengerjaan_id:studentAttempt.id,timeout});
+  await studentShowFinalResult(d,timeout);
+ }catch(err){
+  studentMessage('student-work-message','Gagal menyelesaikan ujian: '+err.message+'. Periksa koneksi. Sistem akan mencoba kembali otomatis jika waktu sudah habis.');
+  if(timeout){clearTimeout(window.studentSubmitRetryTimer);window.studentSubmitRetryTimer=setTimeout(()=>{void studentSubmit(true)},5000);}
+ }finally{studentSubmitting=false;}
+}
 document.addEventListener('DOMContentLoaded',()=>studentShow('student-login-card'));
-async function studentLogout(){clearInterval(studentTimerInterval);clearInterval(studentAutoSaveInterval);studentSessionToken=null;studentProfile=null;studentCurrentExam=null;studentAttempt=null;studentQuestions=[];studentExamAnswers={};studentQuestionIndex=0;studentShow('student-login-card');document.getElementById('student-login-form').reset();document.getElementById('student-login-message').textContent=''}
+// Best-effort: minta browser mengirim snapshot saat halaman disembunyikan/ditinggalkan.
+// Penyimpanan utama tetap dilakukan segera saat pilihan berubah dan secara berkala.
+function studentBestEffortSave(){
+ if(!studentAttempt||!studentSessionToken||studentSubmitting)return;
+ const payload=JSON.stringify({action:'save_answers',token:studentSessionToken,pengerjaan_id:studentAttempt.id,jawaban:studentExamAnswers});
+ try{fetch(STUDENT_API,{method:'POST',headers:{'Content-Type':'application/json','apikey':SUPABASE_KEY},body:payload,keepalive:true}).catch(()=>{});}catch(_){}
+}
+window.addEventListener('pagehide',studentBestEffortSave);
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')studentBestEffortSave();});
+async function studentLogout(){clearInterval(studentTimerInterval);clearInterval(studentAutoSaveInterval);clearTimeout(window.studentSubmitRetryTimer);studentSessionToken=null;studentProfile=null;studentCurrentExam=null;studentAttempt=null;studentQuestions=[];studentExamAnswers={};studentQuestionIndex=0;studentShow('student-login-card');document.getElementById('student-login-form').reset();document.getElementById('student-login-message').textContent=''}
 
 </script>
 </body>
